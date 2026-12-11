@@ -1,5 +1,10 @@
 # Release Notes
 
+## 0.6.1 - 2026-12-11
+
+- Fixed search and playback failing on some systems with `yt-dlp exit 127`: AudioTube now uses `yt-dlp`'s platform-independent release, run by Home Assistant's own Python, instead of the self-extracting binary. The first download shrinks from about 45 MB to about 6 MB.
+- yt-dlp errors in the log now include yt-dlp's own message.
+
 ## 0.6.0 - 2026-12-11
 
 - Fixed new videos not loading while cached ones still played: AudioTube now ships its own standalone `yt-dlp` with QuickJS-NG, the JavaScript runtime YouTube requires, instead of the outdated `yt-dlp` package inside Home Assistant.

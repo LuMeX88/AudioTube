@@ -12,7 +12,7 @@ instance, streaming straight to your `media_player` entities (Sonos and more).
 
 [![HACS Custom Repository](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?logo=home-assistant&logoColor=white)](https://hacs.xyz/)
 &nbsp;
-![Version](https://img.shields.io/badge/version-0.6.0-success.svg)
+![Version](https://img.shields.io/badge/version-0.6.1-success.svg)
 &nbsp;
 ![Local & private](https://img.shields.io/badge/100%25-local%20%26%20private-success.svg)
 
@@ -41,7 +41,7 @@ If AudioTube makes your life easier, you can support its development:
 | **Home Assistant 2024.7 or newer** | Any installation type: OS, Container, Supervised, or Core. |
 | **64-bit Linux (x86_64 or aarch64)** | Covers every current Home Assistant system, including Raspberry Pi 4/5 and VMs. |
 | **Marketplace or HACS** | The Marketplace is built into Home Assistant 2026.11 and newer. On older versions, use HACS. |
-| **Internet access to GitHub on first start** | AudioTube downloads `yt-dlp` and QuickJS (about 45 MB) once, then keeps `yt-dlp` up to date. |
+| **Internet access to GitHub on first start** | AudioTube downloads `yt-dlp` and QuickJS (about 6 MB) once, then keeps `yt-dlp` up to date. |
 | **`ffmpeg` on the Home Assistant host** | Already included in Home Assistant OS, Supervised, and the official Docker images. |
 | **One or more `media_player` entities** | Sonos, or anything else that supports `media_player.play_media`. |
 
@@ -132,7 +132,8 @@ pinned and kept indefinitely.
 
 YouTube changes often, and an outdated `yt-dlp` is the usual reason why new
 videos stop loading while cached ones still play. So AudioTube brings its own:
-on first start it downloads the standalone `yt-dlp` binary and
+on first start it downloads `yt-dlp`'s platform-independent release, which runs
+on Home Assistant's own Python, and
 [QuickJS-NG](https://github.com/quickjs-ng/quickjs), the JavaScript runtime
 YouTube now requires, into `<config>/.cache/audiotube/bin`, and checks their
 SHA-256 checksums. `yt-dlp` then updates itself every 24 hours and whenever the
@@ -146,7 +147,7 @@ integration is reloaded — no AudioTube or Home Assistant update needed.
 |---|---|
 | Frontend | Vanilla JS (ES modules, no bundler/build step) + CSS custom properties |
 | Backend | Home Assistant custom integration (Python), served through HA's own HTTP layer |
-| Audio resolution | Standalone `yt-dlp` binary with QuickJS-NG, auto-updated daily |
+| Audio resolution | `yt-dlp` (run by Home Assistant's Python) with QuickJS-NG, auto-updated daily |
 | Waveform analysis | `ffmpeg` (raw PCM decode) + pure-Python bucketing |
 | Sync | Home Assistant's per-user `frontend/set_user_data` websocket API |
 | Auth | Home Assistant (via the embedded sidebar panel) |

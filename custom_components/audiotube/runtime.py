@@ -1,7 +1,8 @@
 """Download, update and run yt-dlp, with QuickJS as the JavaScript runtime YouTube needs.
 
-Standalone binaries in the Home Assistant cache folder, so AudioTube works on
-every installation type and gets yt-dlp updates without a Home Assistant update.
+yt-dlp's platform-independent release runs on Home Assistant's own Python, so
+AudioTube works on every installation type and gets yt-dlp updates without a
+Home Assistant update.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 _LOGGER = logging.getLogger(__name__)
 
 YTDLP_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
+YTDLP_ASSET = "yt-dlp"  # zipapp, runs on any Python 3.10+
 QJS_URL = "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/"
 QJS_SHA256 = {
     "x86_64": "85ded23b9fabe8c1644fc40a8d2bbdd71157affcbd807359c618cc717ee24d7d",
@@ -41,7 +43,7 @@ class YtDlpRuntime:
         """Initialize."""
         self._hass = hass
         self._dir = directory
-        self._ytdlp = directory / "yt-dlp"
+        self._ytdlp = directory / "yt-dlp.pyz"
         self._qjs = directory / "qjs"
         self._lock = asyncio.Lock()
 
@@ -79,31 +81,37 @@ class YtDlpRuntime:
                 raise YtDlpError(
                     f"AudioTube does not support {sys.platform}/{platform.machine()}"
                 )
-            libc = (await self._hass.async_add_executor_job(platform.libc_ver))[0]
-            name = "yt-dlp_linux" if libc == "glibc" else "yt-dlp_musllinux"
-            if arch == "aarch64":
-                name += "_aarch64"
 
-            await self._hass.async_add_executor_job(
-                lambda: self._dir.mkdir(parents=True, exist_ok=True)
-            )
-            await self._async_download(
-                f"{QJS_URL}qjs-linux-{arch}", self._qjs, QJS_SHA256[arch]
-            )
+            def prepare_dir() -> None:
+                self._dir.mkdir(parents=True, exist_ok=True)
+                # Self-extracting binary of AudioTube 0.6.0, which failed on some systems.
+                (self._dir / "yt-dlp").unlink(missing_ok=True)
+
+            await self._hass.async_add_executor_job(prepare_dir)
+            if not await self._hass.async_add_executor_job(self._qjs.is_file):
+                await self._async_download(
+                    f"{QJS_URL}qjs-linux-{arch}", self._qjs, QJS_SHA256[arch]
+                )
             sums = (await self._async_fetch(f"{YTDLP_URL}SHA2-256SUMS")).decode()
             expected = next(
-                (p[0] for p in map(str.split, sums.splitlines()) if p[1:] == [name]),
+                (p[0] for p in map(str.split, sums.splitlines()) if p[1:] == [YTDLP_ASSET]),
                 None,
             )
             if expected is None:
-                raise YtDlpError(f"No checksum published for {name}")
-            await self._async_download(f"{YTDLP_URL}{name}", self._ytdlp, expected)
+                raise YtDlpError(f"No checksum published for {YTDLP_ASSET}")
+            await self._async_download(f"{YTDLP_URL}{YTDLP_ASSET}", self._ytdlp, expected)
 
     async def async_run(self, *args: str, timeout: float) -> str:
         """Run yt-dlp and return its output."""
         await self.async_ensure()
         proc = await asyncio.create_subprocess_exec(
+            sys.executable,
             str(self._ytdlp),
+            "--cache-dir",
+            str(self._dir / "cache"),
+            # Fetches YouTube's challenge solver when the yt-dlp-ejs package is missing.
+            "--remote-components",
+            "ejs:github",
             "--no-js-runtimes",
             "--js-runtimes",
             f"quickjs:{self._qjs}",
@@ -118,12 +126,11 @@ class YtDlpRuntime:
             await proc.wait()
             raise YtDlpError(f"yt-dlp timed out after {timeout:.0f}s") from None
         if proc.returncode:
-            errors = [
-                line
-                for line in stderr.decode(errors="replace").splitlines()
-                if "ERROR" in line
-            ]
-            raise YtDlpError(errors[-1] if errors else f"yt-dlp exit {proc.returncode}")
+            lines = stderr.decode(errors="replace").strip().splitlines()
+            errors = [line for line in lines if "ERROR" in line] or lines[-1:]
+            raise YtDlpError(
+                f"yt-dlp exit {proc.returncode}: {errors[-1] if errors else 'no output'}"
+            )
         return stdout.decode(errors="replace")
 
     def _installed(self) -> bool:
