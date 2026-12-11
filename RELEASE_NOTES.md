@@ -1,5 +1,13 @@
 # Release Notes
 
+## 0.6.0 - 2026-12-11
+
+- Fixed new videos not loading while cached ones still played: AudioTube now ships its own standalone `yt-dlp` with QuickJS-NG, the JavaScript runtime YouTube requires, instead of the outdated `yt-dlp` package inside Home Assistant.
+- `yt-dlp` updates itself every 24 hours and whenever the integration is reloaded.
+- Works on every installation type (OS, Container, Supervised, Core) on x86_64 and aarch64. The first start downloads about 45 MB from GitHub, with verified checksums.
+- Ready for the Home Assistant Marketplace (2026.11+) and HACS: categories, connectivity, code owner, single config entry, and hassfest/HACS validation on GitHub.
+- Gave the first search more time, since it waits for the one-time download.
+
 ## 0.5.0 - 2026-09-25
 
 - Moved queue ownership and auto-advance into the Home Assistant backend.

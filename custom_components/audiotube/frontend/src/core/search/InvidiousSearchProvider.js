@@ -7,7 +7,7 @@
 import { log } from '../log.js';
 import { getAccessToken } from '../../../js/haAuth.js?v=20260923-1';
 
-const DEFAULT_TIMEOUT_MS = 30000;
+const DEFAULT_TIMEOUT_MS = 90000; // first search after install waits for yt-dlp to download
 const PREPARE_TIMEOUT_MS = 180000;
 
 export class InvidiousSearchProvider {

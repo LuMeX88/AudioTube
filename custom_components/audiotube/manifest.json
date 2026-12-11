@@ -1,13 +1,16 @@
 {
   "domain": "audiotube",
   "name": "AudioTube",
-  "version": "0.5.0",
-  "documentation": "https://github.com/LuMeX88/AudioTube",
-  "issue_tracker": "https://github.com/LuMeX88/AudioTube/issues",
+  "categories": ["media_entertainment.music_radio_services"],
+  "codeowners": ["@LuMeX88"],
   "config_flow": true,
-  "requirements": ["yt-dlp>=2024.12.13"],
+  "connectivity": ["cloud"],
   "dependencies": ["http", "frontend"],
-  "codeowners": [],
-  "iot_class": "local_polling",
-  "homeassistant": "2024.7.0"
+  "documentation": "https://github.com/LuMeX88/AudioTube",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/LuMeX88/AudioTube/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.6.0"
 }

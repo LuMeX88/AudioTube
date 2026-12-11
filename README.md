@@ -5,22 +5,24 @@
 ### *your music, your speakers*
 
 A modern, lightweight **YouTube-audio player** built as a native **Home Assistant
-integration**, installed through HACS. AudioTube runs **100% inside Home
+integration**, installed from the Home Assistant Marketplace or HACS. AudioTube runs **100% inside Home
 Assistant** — no cloud, no subscriptions, no separate proxy service. Search,
 queue, favorites, playlists and playback all live in your own Home Assistant
 instance, streaming straight to your `media_player` entities (Sonos and more).
 
 [![HACS Custom Repository](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?logo=home-assistant&logoColor=white)](https://hacs.xyz/)
 &nbsp;
-![Version](https://img.shields.io/badge/version-0.5.0-success.svg)
+![Version](https://img.shields.io/badge/version-0.6.0-success.svg)
 &nbsp;
 ![Local & private](https://img.shields.io/badge/100%25-local%20%26%20private-success.svg)
 
 <br>
 
-**One-click install — add the repository to HACS:**
+<!-- ha-marketplace:exclude-start -->
+**One-click install — add the repository to the Marketplace or HACS:**
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=LuMeX88&repository=AudioTube&category=integration)
+<!-- ha-marketplace:exclude-end -->
 
 <br>
 
@@ -36,8 +38,10 @@ If AudioTube makes your life easier, you can support its development:
 
 | Requirement | Notes |
 |---|---|
-| **Home Assistant 2024.7 or newer** | |
-| **HACS** | Used to install and update AudioTube. |
+| **Home Assistant 2024.7 or newer** | Any installation type: OS, Container, Supervised, or Core. |
+| **64-bit Linux (x86_64 or aarch64)** | Covers every current Home Assistant system, including Raspberry Pi 4/5 and VMs. |
+| **Marketplace or HACS** | The Marketplace is built into Home Assistant 2026.11 and newer. On older versions, use HACS. |
+| **Internet access to GitHub on first start** | AudioTube downloads `yt-dlp` and QuickJS (about 45 MB) once, then keeps `yt-dlp` up to date. |
 | **`ffmpeg` on the Home Assistant host** | Already included in Home Assistant OS, Supervised, and the official Docker images. |
 | **One or more `media_player` entities** | Sonos, or anything else that supports `media_player.play_media`. |
 
@@ -81,25 +85,32 @@ Speakers fetch audio directly from there — no extra host or port to open up.
 
 ---
 
+<!-- ha-marketplace:exclude-start -->
 ## 🚀 Installation
 
 ### Option A — one-click (recommended)
 
 Click the button below to open Home Assistant and add the AudioTube repository
-to HACS, then install it from there:
+to the Marketplace (or HACS), then install it from there:
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=LuMeX88&repository=AudioTube&category=integration)
 
-### Option B — manual
+### Option B — custom repository link
 
-1. In HACS, open **Integrations** and select the three-dot menu.
+1. Open **Settings → Marketplace** (Home Assistant 2026.11+) or **HACS → Integrations**, and select the three-dot menu.
 2. Choose **Custom repositories**.
-3. Add this repository URL with category **Integration**.
-4. Install **AudioTube** from HACS and restart Home Assistant.
+3. Add `https://github.com/LuMeX88/AudioTube` with category **Integration**.
+4. Install **AudioTube** and restart Home Assistant when asked.
 5. In Home Assistant, open **Settings → Devices & services → Add integration**,
    then choose **AudioTube**.
 
+### Option C — by hand
+
+Copy `custom_components/audiotube` into the `custom_components` folder of your
+Home Assistant configuration, restart, and add the integration as in step 5.
+
 No configuration is required. The AudioTube sidebar entry appears immediately after setup.
+<!-- ha-marketplace:exclude-end -->
 
 ---
 
@@ -117,6 +128,16 @@ Cached audio files (and their analyzed waveform data) are automatically deleted
 after **21 days** — except tracks that are saved in a **playlist**, which are
 pinned and kept indefinitely.
 
+### Always-current yt-dlp
+
+YouTube changes often, and an outdated `yt-dlp` is the usual reason why new
+videos stop loading while cached ones still play. So AudioTube brings its own:
+on first start it downloads the standalone `yt-dlp` binary and
+[QuickJS-NG](https://github.com/quickjs-ng/quickjs), the JavaScript runtime
+YouTube now requires, into `<config>/.cache/audiotube/bin`, and checks their
+SHA-256 checksums. `yt-dlp` then updates itself every 24 hours and whenever the
+integration is reloaded — no AudioTube or Home Assistant update needed.
+
 ---
 
 ## 🛠️ Tech Stack
@@ -125,7 +146,7 @@ pinned and kept indefinitely.
 |---|---|
 | Frontend | Vanilla JS (ES modules, no bundler/build step) + CSS custom properties |
 | Backend | Home Assistant custom integration (Python), served through HA's own HTTP layer |
-| Audio resolution | `yt-dlp` |
+| Audio resolution | Standalone `yt-dlp` binary with QuickJS-NG, auto-updated daily |
 | Waveform analysis | `ffmpeg` (raw PCM decode) + pure-Python bucketing |
 | Sync | Home Assistant's per-user `frontend/set_user_data` websocket API |
 | Auth | Home Assistant (via the embedded sidebar panel) |
@@ -166,6 +187,8 @@ everything runs on your own Home Assistant instance.
 ## 🩺 Troubleshooting
 
 - If AudioTube cannot search or play audio, check **Settings → System → Logs** for errors from `custom_components.audiotube`.
+- If new videos stop loading while cached ones still play, reload the AudioTube integration in **Settings → Devices & services**. That updates `yt-dlp` right away.
+- If the logs say AudioTube could not install `yt-dlp`, make sure Home Assistant can reach `github.com`, then reload the integration.
 - If a speaker fails to play, confirm it can reach the Home Assistant host on its usual port and that the selected entity supports `media_player.play_media`.
 - If the sidebar panel is missing after installation, restart Home Assistant and add the AudioTube integration through **Settings → Devices & services**.
 - If audio resolution fails, confirm `ffmpeg` is installed and on `PATH` on the Home Assistant host.
@@ -178,7 +201,7 @@ everything runs on your own Home Assistant instance.
       custom_components.audiotube: debug
   ```
 
-  This also logs yt-dlp's own diagnostic messages (for example bot checks or region blocks), and the browser console shows matching `[AudioTube]`-prefixed request/response details for the search and resolve calls.
+  This also logs yt-dlp's error messages (for example bot checks or region blocks), and the browser console shows matching `[AudioTube]`-prefixed request/response details for the search and resolve calls.
 
 ---
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import voluptuous as vol
@@ -10,6 +11,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
 from .api import (
@@ -27,10 +29,13 @@ from .api import (
 )
 from .cache import async_schedule_purge
 from .coordinator import AudioTubeCoordinator
+from .runtime import YtDlpRuntime
 
 _LOGGER = logging.getLogger(__name__)
 
 DOMAIN = "audiotube"
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PANEL_URL_PATH = DOMAIN
 PANEL_TITLE = "AudioTube"
@@ -38,6 +43,8 @@ PANEL_ICON = "mdi:music-note"
 
 SUPPORT_CLEAR_PLAYLIST = 8192
 SUPPORT_MEDIA_ENQUEUE = 2097152
+
+YTDLP_UPDATE_INTERVAL = timedelta(hours=24)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -49,6 +56,20 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
     """Set up AudioTube from a config entry."""
     await _async_register(hass)
     entry.async_on_unload(async_schedule_purge(hass))
+
+    runtime: YtDlpRuntime = hass.data[DOMAIN]["runtime"]
+    entry.async_create_background_task(
+        hass, runtime.async_prepare(), f"{DOMAIN} install yt-dlp"
+    )
+
+    async def _async_update_ytdlp(_now: datetime) -> None:
+        await runtime.async_update()
+
+    entry.async_on_unload(
+        async_track_time_interval(
+            hass, _async_update_ytdlp, YTDLP_UPDATE_INTERVAL, cancel_on_shutdown=True
+        )
+    )
     return True
 
 
@@ -59,27 +80,14 @@ async def async_unload_entry(hass: HomeAssistant, entry) -> bool:
     return True
 
 
-def _check_yt_dlp_import() -> None:
-    """Import yt-dlp in the executor to avoid blocking the event loop."""
-    try:
-        import yt_dlp  # noqa: PLC0415
-
-        _LOGGER.info("AudioTube found yt-dlp %s", yt_dlp.version.__version__)
-    except ImportError:
-        _LOGGER.exception(
-            "AudioTube could not import yt-dlp. Search and playback will fail "
-            "until this is resolved; check that the requirement installed "
-            "correctly and restart Home Assistant."
-        )
-
-
 async def _async_register(hass: HomeAssistant) -> None:
     """Register static assets, HTTP views, the service, and the panel once."""
     data = hass.data.setdefault(DOMAIN, {})
     if data.get("registered"):
         return
 
-    await hass.async_add_executor_job(_check_yt_dlp_import)
+    # Not in backups on HA 2026.6+, which excludes <config>/.cache.
+    data["runtime"] = YtDlpRuntime(hass, Path(hass.config.path(".cache", DOMAIN, "bin")))
 
     coordinator = AudioTubeCoordinator(hass)
     await coordinator.async_load()
