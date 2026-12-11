@@ -7,6 +7,7 @@
 - Works on every installation type (OS, Container, Supervised, Core) on x86_64 and aarch64. The first start downloads about 45 MB from GitHub, with verified checksums.
 - Ready for the Home Assistant Marketplace (2026.11+) and HACS: categories, connectivity, code owner, single config entry, and hassfest/HACS validation on GitHub.
 - Gave the first search more time, since it waits for the one-time download.
+- Secured the audio endpoint: it now needs a login, and speakers and the browser get signed URLs that expire after 24 hours. Before, anyone who could reach Home Assistant could trigger downloads through it.
 
 ## 0.5.0 - 2026-09-25
 

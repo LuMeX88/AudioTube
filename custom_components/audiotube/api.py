@@ -4,11 +4,13 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import timedelta
 from pathlib import Path
 
 from aiohttp import web
 
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -202,7 +204,10 @@ class AudioTubePrepareView(HomeAssistantView):
             return self.json(
                 {"error": f"Audio konnte nicht geladen werden: {err}"}, status_code=502
             )
-        return self.json({"ready": True})
+        url = async_sign_path(
+            hass, f"/api/audiotube/audio/{video_id}.mp3", timedelta(hours=24)
+        )
+        return self.json({"ready": True, "url": url})
 
 
 class AudioTubePrefetchView(HomeAssistantView):
@@ -290,7 +295,7 @@ class AudioTubeAudioView(HomeAssistantView):
 
     url = "/api/audiotube/audio/{video_id}"
     name = "api:audiotube:audio"
-    requires_auth = False  # Speakers fetch this URL directly, without a HA session.
+    # Speakers get signed URLs (see _sign_audio_url in __init__.py).
 
     async def get(self, request: web.Request, video_id: str) -> web.StreamResponse:
         """Serve the resolved audio-only file, downloading it first if needed."""

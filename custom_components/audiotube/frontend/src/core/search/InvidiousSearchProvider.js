@@ -57,11 +57,12 @@ export class InvidiousSearchProvider {
    * @returns {Promise<string>}
    */
   async getAudioStreamUrl(videoId) {
-    await this.#fetchJson(
+    const data = await this.#fetchJson(
       `/api/audiotube/prepare/${encodeURIComponent(videoId)}`,
       PREPARE_TIMEOUT_MS,
     );
-    return `${location.origin}/api/audiotube/audio/${encodeURIComponent(videoId)}.mp3`;
+    // Signed URL: the <audio> element and speakers can't send the login token.
+    return `${location.origin}${data.url}`;
   }
 
   /**

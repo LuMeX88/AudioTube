@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import voluptuous as vol
+import yarl
 from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
@@ -45,6 +48,18 @@ SUPPORT_CLEAR_PLAYLIST = 8192
 SUPPORT_MEDIA_ENQUEUE = 2097152
 
 YTDLP_UPDATE_INTERVAL = timedelta(hours=24)
+
+AUDIO_PATH_RE = re.compile(r"^/api/audiotube/audio/[A-Za-z0-9_-]{6,15}\.mp3$")
+AUDIO_URL_VALID = timedelta(hours=24)
+
+
+def _sign_audio_url(hass: HomeAssistant, media_url: str) -> str:
+    """Speakers fetch audio without a login, so hand them a signed, expiring URL."""
+    url = yarl.URL(media_url)
+    if not AUDIO_PATH_RE.match(url.path) or "authSig" in url.query:
+        return media_url
+    signed = async_sign_path(hass, url.path, AUDIO_URL_VALID, use_content_user=True)
+    return str(url.join(yarl.URL(signed)))
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -133,7 +148,7 @@ async def _async_register(hass: HomeAssistant) -> None:
 
                 data = {
                     "entity_id": entity_id,
-                    "media_content_id": call.data["media_url"],
+                    "media_content_id": _sign_audio_url(hass, call.data["media_url"]),
                     "media_content_type": "music",
                 }
                 if features & SUPPORT_MEDIA_ENQUEUE:
