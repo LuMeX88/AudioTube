@@ -13,7 +13,7 @@ import { SearchClient }             from '../src/core/search/SearchClient.js?v=2
 import { AppController }            from './AppController.js?v=20260925-1';
 import { appState }                 from '../src/core/state/AppState.js?v=20260924-1';
 import { t }                        from '../src/core/i18n/i18n.js?v=20260925-1';
-import { renderApp }                from './ui/App.js?v=20260925-1';
+import { renderApp }                from './ui/App.js?v=20261211-3';
 
 async function bootstrap() {
   const inHomeAssistant = location.pathname.startsWith('/audiotube/');

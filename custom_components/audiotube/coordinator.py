@@ -11,12 +11,18 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .cache import cache_dir
-from .ytdlp_client import async_ensure_audio_file
+from .ytdlp_client import (
+    async_ensure_audio_file,
+    async_get_cached_audio_file,
+    async_prepare_stream,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 STORAGE_KEY = "audiotube.shared_state"
 STORAGE_VERSION = 1
+
+PLAYBACK_MODES = ("download", "stream")
 
 
 class AudioTubeCoordinator:
@@ -39,6 +45,8 @@ class AudioTubeCoordinator:
         self._shared_playlists: list[dict[str, Any]] = []
         self._play_task: asyncio.Task | None = None
         self._generation = 0
+        self._playback_mode = "download"
+        self._live_stream = False
 
     async def async_load(self) -> None:
         """Restore shared state after an integration reload or HA restart."""
@@ -54,6 +62,8 @@ class AudioTubeCoordinator:
             else []
         )
         self._position_sec = max(0.0, float(data.get("position_sec", 0)))
+        if data.get("playback_mode") in PLAYBACK_MODES:
+            self._playback_mode = data["playback_mode"]
 
         if data.get("status") == "playing" and self.current_track and self._target_ids:
             # A HA restart interrupts the stream. Resume the current track from
@@ -103,6 +113,30 @@ class AudioTubeCoordinator:
     def shared_playlists(self) -> list[dict[str, Any]]:
         """Return all globally visible playlists."""
         return self._shared_playlists
+
+    @property
+    def playback_mode(self) -> str:
+        """Return "download" (whole file first) or "stream" (play while fetching)."""
+        return self._playback_mode
+
+    async def async_set_playback_mode(self, mode: Any) -> None:
+        """Switch between download and stream mode for all users."""
+        if mode not in PLAYBACK_MODES:
+            raise HomeAssistantError(f"Unbekannter Wiedergabemodus: {mode}")
+        async with self._lock:
+            self._playback_mode = mode
+            await self._async_save()
+
+    async def async_track_url_path(self, video_id: str) -> str:
+        """Make a track playable in the current mode and return its URL path."""
+        directory = cache_dir(self.hass)
+        if self._playback_mode == "stream" and not await async_get_cached_audio_file(
+            self.hass, directory, video_id
+        ):
+            await async_prepare_stream(self.hass, video_id)
+            return f"/api/audiotube/stream/{video_id}.mp3"
+        await async_ensure_audio_file(self.hass, directory, video_id)
+        return f"/api/audiotube/audio/{video_id}.mp3"
 
     async def async_set_shared_playlists(self, playlists: Any) -> None:
         """Replace globally shared playlists."""
@@ -183,6 +217,8 @@ class AudioTubeCoordinator:
                     self._schedule_timer(self._generation)
                     service = "media_play"
             elif command == "seek":
+                if self._live_stream:
+                    raise HomeAssistantError("Spulen ist im Stream-Modus nicht möglich.")
                 if self.current_track:
                     duration = max(0.0, float(self.current_track.get("durationSec", 0)))
                     self._position_sec = max(0.0, min(float(data.get("positionSec", 0)), duration))
@@ -281,15 +317,16 @@ class AudioTubeCoordinator:
             self._changed()
             await self._async_save()
 
-            await async_ensure_audio_file(self.hass, cache_dir(self.hass), str(track["id"]))
+            path = await self.async_track_url_path(str(track["id"]))
             if generation != self._generation or index != self._queue_index:
                 return
+            self._live_stream = path.startswith("/api/audiotube/stream/")
             await self.hass.services.async_call(
                 "audiotube",
                 "play_media",
                 {
                     "entity_id": self._target_ids,
-                    "media_url": f"{self._base_url}/api/audiotube/audio/{track['id']}.mp3",
+                    "media_url": f"{self._base_url}{path}",
                     "title": str(track.get("title", "")),
                     "artist": str(track.get("artist", "")),
                 },
@@ -375,4 +412,5 @@ class AudioTubeCoordinator:
             "status": self._status,
             "position_sec": self.snapshot()["playback"]["positionSec"],
             "shared_playlists": self._shared_playlists,
+            "playback_mode": self._playback_mode,
         })

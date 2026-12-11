@@ -1,5 +1,11 @@
 # Release Notes
 
+## 0.7.0 - 2026-12-11
+
+- New **Stream** mode, switched on in **Settings → Playback**: instead of downloading a whole track first, AudioTube only looks up the audio on YouTube and Home Assistant converts it to MP3 while the speaker plays. Playback starts within seconds, and nothing is stored. Seeking is not possible in this mode.
+- **Download** stays the default and works as before. Tracks already downloaded play from storage in both modes.
+- The setting applies to all users and to automatic track changes in the shared queue.
+
 ## 0.6.1 - 2026-12-11
 
 - Fixed search and playback failing on some systems with `yt-dlp exit 127`: AudioTube now uses `yt-dlp`'s platform-independent release, run by Home Assistant's own Python, instead of the self-extracting binary. The first download shrinks from about 45 MB to about 6 MB.

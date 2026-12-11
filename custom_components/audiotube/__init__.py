@@ -25,8 +25,10 @@ from .api import (
     AudioTubePrepareView,
     AudioTubeResolveView,
     AudioTubeSearchView,
+    AudioTubeSettingsView,
     AudioTubeSharedPlaylistsView,
     AudioTubeSharedStateView,
+    AudioTubeStreamView,
     AudioTubeVersionView,
     AudioTubeWaveformView,
 )
@@ -49,7 +51,7 @@ SUPPORT_MEDIA_ENQUEUE = 2097152
 
 YTDLP_UPDATE_INTERVAL = timedelta(hours=24)
 
-AUDIO_PATH_RE = re.compile(r"^/api/audiotube/audio/[A-Za-z0-9_-]{6,15}\.mp3$")
+AUDIO_PATH_RE = re.compile(r"^/api/audiotube/(audio|stream)/[A-Za-z0-9_-]{6,15}\.mp3$")
 AUDIO_URL_VALID = timedelta(hours=24)
 
 
@@ -125,6 +127,8 @@ async def _async_register(hass: HomeAssistant) -> None:
     hass.http.register_view(AudioTubePrefetchView())
     hass.http.register_view(AudioTubePinnedView())
     hass.http.register_view(AudioTubeAudioView())
+    hass.http.register_view(AudioTubeStreamView())
+    hass.http.register_view(AudioTubeSettingsView(coordinator))
     hass.http.register_view(AudioTubeWaveformView())
     hass.http.register_view(AudioTubeVersionView(Path(__file__).parent / "manifest.json"))
     hass.http.register_view(AudioTubeSharedStateView(coordinator))

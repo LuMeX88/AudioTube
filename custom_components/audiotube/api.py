@@ -1,6 +1,7 @@
 """HTTP views for AudioTube's built-in search, resolve, and audio endpoints."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -22,6 +23,7 @@ from .ytdlp_client import (
     async_get_cached_audio_file,
     async_resolve,
     async_search,
+    async_stream_audio,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -198,15 +200,13 @@ class AudioTubePrepareView(HomeAssistantView):
             return self.json({"error": "Ungültige videoId."}, status_code=400)
 
         try:
-            await async_ensure_audio_file(hass, cache_dir(hass), video_id)
+            path = await hass.data["audiotube"]["coordinator"].async_track_url_path(video_id)
         except Exception as err:  # noqa: BLE001
             _LOGGER.exception("AudioTube prepare failed for video_id=%r", video_id)
             return self.json(
                 {"error": f"Audio konnte nicht geladen werden: {err}"}, status_code=502
             )
-        url = async_sign_path(
-            hass, f"/api/audiotube/audio/{video_id}.mp3", timedelta(hours=24)
-        )
+        url = async_sign_path(hass, path, timedelta(hours=24))
         return self.json({"ready": True, "url": url})
 
 
@@ -226,11 +226,11 @@ class AudioTubePrefetchView(HomeAssistantView):
         hass: HomeAssistant = request.app[KEY_HASS]
         body = await request.json()
         video_ids = [v for v in body.get("video_ids", []) if VIDEO_ID_RE.match(str(v))]
-        directory = cache_dir(hass)
+        coordinator = hass.data["audiotube"]["coordinator"]
 
         async def _download(video_id: str) -> None:
             try:
-                await async_ensure_audio_file(hass, directory, video_id)
+                await coordinator.async_track_url_path(video_id)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("AudioTube prefetch failed for %s: %s", video_id, err)
 
@@ -314,3 +314,63 @@ class AudioTubeAudioView(HomeAssistantView):
 
         content_type = _CONTENT_TYPES.get(file_path.suffix, "application/octet-stream")
         return web.FileResponse(file_path, headers={"Content-Type": content_type})
+
+
+class AudioTubeStreamView(HomeAssistantView):
+    """Stream mode: MP3 converted live while yt-dlp fetches the audio, no cache file."""
+
+    url = "/api/audiotube/stream/{video_id}"
+    name = "api:audiotube:stream"
+
+    async def get(self, request: web.Request, video_id: str) -> web.StreamResponse:
+        """Stream the audio of a video as MP3."""
+        hass: HomeAssistant = request.app[KEY_HASS]
+        video_id = video_id.removesuffix(".mp3")
+        if not VIDEO_ID_RE.match(video_id):
+            return self.json({"error": "Ungültige videoId."}, status_code=400)
+
+        response = web.StreamResponse(
+            headers={"Content-Type": "audio/mpeg", "Cache-Control": "no-store"}
+        )
+
+        async def write(chunk: bytes) -> None:
+            if not response.prepared:
+                await response.prepare(request)
+            await response.write(chunk)
+
+        try:
+            await async_stream_audio(hass, video_id, write)
+        except (ConnectionResetError, asyncio.CancelledError):
+            raise  # the speaker or browser stopped listening
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("AudioTube stream failed for video_id=%r", video_id)
+            if not response.prepared:
+                return self.json(
+                    {"error": f"Audio konnte nicht gestreamt werden: {err}"}, status_code=502
+                )
+        await response.write_eof()
+        return response
+
+
+class AudioTubeSettingsView(HomeAssistantView):
+    """Settings shared by all users, like the playback mode."""
+
+    url = "/api/audiotube/settings"
+    name = "api:audiotube:settings"
+
+    def __init__(self, coordinator: AudioTubeCoordinator) -> None:
+        """Store the shared coordinator."""
+        self._coordinator = coordinator
+
+    async def get(self, request: web.Request) -> web.Response:
+        """Return the settings."""
+        return self.json({"playbackMode": self._coordinator.playback_mode})
+
+    async def post(self, request: web.Request) -> web.Response:
+        """Change the settings."""
+        body = await request.json()
+        try:
+            await self._coordinator.async_set_playback_mode(body.get("playbackMode"))
+        except HomeAssistantError as err:
+            return self.json({"error": str(err)}, status_code=400)
+        return self.json({"playbackMode": self._coordinator.playback_mode})

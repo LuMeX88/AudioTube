@@ -9,7 +9,10 @@ import array
 import asyncio
 import json
 import logging
+import os
 import subprocess
+import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +25,11 @@ _LOGGER = logging.getLogger(__name__)
 _AUDIO_SUFFIXES = {".mp3", ".m4a", ".webm", ".opus", ".ogg", ".aac"}
 
 _download_locks: dict[str, asyncio.Lock] = {}
+_stream_locks: dict[str, asyncio.Lock] = {}
+
+# YouTube's audio URLs expire after about 6 hours.
+STREAM_INFO_MAX_AGE = 3 * 3600
+STREAM_CHUNK = 64 * 1024
 
 
 def _runtime(hass: HomeAssistant) -> YtDlpRuntime:
@@ -153,6 +161,94 @@ async def async_ensure_audio_file(
             return await _async_download(hass, directory, video_id)
         finally:
             _download_locks.pop(video_id, None)
+
+
+def _stream_info_path(hass: HomeAssistant, video_id: str) -> Path:
+    return Path(hass.config.path(".cache", "audiotube", "stream", f"{video_id}.info.json"))
+
+
+def _fresh(path: Path) -> bool:
+    return path.is_file() and time.time() - path.stat().st_mtime < STREAM_INFO_MAX_AGE
+
+
+async def async_prepare_stream(
+    hass: HomeAssistant, video_id: str, *, refresh: bool = False
+) -> Path:
+    """Resolve a video's audio URL without downloading the audio (stream mode)."""
+    path = _stream_info_path(hass, video_id)
+    lock = _stream_locks.setdefault(video_id, asyncio.Lock())
+    async with lock:
+        try:
+            if not refresh and await hass.async_add_executor_job(_fresh, path):
+                return path
+            info = await _runtime(hass).async_run(
+                "--dump-json", "--no-playlist", "--format", "bestaudio/best",
+                "--", f"https://www.youtube.com/watch?v={video_id}",
+                timeout=120,
+            )
+
+            def write() -> None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(info, encoding="utf-8")
+
+            await hass.async_add_executor_job(write)
+            return path
+        finally:
+            _stream_locks.pop(video_id, None)
+
+
+async def async_stream_audio(
+    hass: HomeAssistant, video_id: str, write: Callable[[bytes], Awaitable[None]]
+) -> None:
+    """Stream a video's audio as MP3 while yt-dlp fetches it, without a cache file."""
+    for attempt in range(2):
+        info = await async_prepare_stream(hass, video_id, refresh=attempt > 0)
+        if await _async_pipe_mp3(hass, info, write):
+            return
+        _LOGGER.debug("Stream for %s produced no audio, resolving again", video_id)
+    raise FileNotFoundError(f"Audio stream for {video_id} could not be opened")
+
+
+async def _async_pipe_mp3(
+    hass: HomeAssistant, info: Path, write: Callable[[bytes], Awaitable[None]]
+) -> bool:
+    """Pipe yt-dlp into ffmpeg and pass the MP3 on; False if nothing came out."""
+    read_fd, write_fd = os.pipe()
+    ytdlp = ffmpeg = None
+    try:
+        ytdlp = await _runtime(hass).async_start(
+            "--load-info-json", str(info), "--format", "bestaudio/best",
+            "--quiet", "--no-progress", "--output", "-",
+            stdout=write_fd,
+        )
+        ffmpeg = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-v", "error", "-i", "pipe:0", "-vn",
+            # MP3 has the broadest Sonos S1 compatibility.
+            "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1",
+            stdin=read_fd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+    sent = False
+    try:
+        while chunk := await ffmpeg.stdout.read(STREAM_CHUNK):
+            await write(chunk)
+            sent = True
+    finally:
+        for proc in (ffmpeg, ytdlp):
+            if proc and proc.returncode is None:
+                proc.kill()
+        if ffmpeg:
+            await ffmpeg.wait()
+        if ytdlp:
+            _, stderr = await ytdlp.communicate()
+            if not sent and stderr:
+                _LOGGER.warning("AudioTube stream: %s", stderr.decode(errors="replace").strip()[-300:])
+    return sent
 
 
 async def async_get_cached_audio_file(

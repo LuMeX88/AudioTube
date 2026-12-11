@@ -12,6 +12,41 @@ import { renderFavorites} from './FavoritesView.js?v=20260924-1';
 import { renderPlaylists} from './PlaylistsView.js?v=20260925-1';
 import { renderPlayerBar} from './PlayerBar.js?v=20260924-7';
 import { renderNotification } from './Notification.js';
+import { getAccessToken } from '../haAuth.js?v=20260923-1';
+
+// Kept here instead of de.js/en.js so only App.js needs a new ?v= version.
+const PLAYBACK_TEXT = {
+  de: {
+    title: 'Wiedergabe',
+    stream: 'Stream statt Download',
+    hint: 'Download: Jeder Titel wird erst vollständig geladen – dauert länger, dafür ist Spulen möglich und Wiederholungen starten sofort. '
+      + 'Stream: Die Wiedergabe startet nach wenigen Sekunden, ohne Download; Spulen ist dabei nicht möglich. '
+      + 'Bereits geladene Titel kommen weiter aus dem Speicher. Gilt für alle Benutzer.',
+  },
+  en: {
+    title: 'Playback',
+    stream: 'Stream instead of download',
+    hint: 'Download: each track is fully fetched first – slower to start, but you can seek, and replays start instantly. '
+      + 'Stream: playback starts after a few seconds, without a download; seeking is not possible. '
+      + 'Tracks that are already downloaded still play from storage. Applies to all users.',
+  },
+};
+const pt = key => (PLAYBACK_TEXT[getLocale()] || PLAYBACK_TEXT.en)[key];
+
+async function serverSettings(changes) {
+  const token = await getAccessToken();
+  const res = await fetch('/api/audiotube/settings', {
+    method: changes ? 'POST' : 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(changes ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: changes ? JSON.stringify(changes) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
 
 export function renderApp(ctrl) {
   const root = document.getElementById('app');
@@ -306,6 +341,15 @@ async function openSettingsModal(modal, ctrl) {
         </div>
       </section>
 
+      <section class="settings-section hidden" id="playbackSection">
+        <h3 class="settings-section-title">${pt('title')}</h3>
+        <label class="toggle-row">
+          <span>${pt('stream')}</span>
+          <input type="checkbox" class="toggle-switch" id="streamModeToggle" role="switch" />
+        </label>
+        <p class="settings-hint">${pt('hint')}</p>
+      </section>
+
       <section class="settings-section">
         <h3 class="settings-section-title">${t('backup')}</h3>
         <p class="settings-hint">${t('backupHint')}</p>
@@ -328,6 +372,26 @@ async function openSettingsModal(modal, ctrl) {
   `;
 
   modal.classList.remove('hidden');
+
+  // Only shown when the Home Assistant backend answers (not in the local build).
+  const streamToggle = modal.querySelector('#streamModeToggle');
+  serverSettings().then(({ playbackMode }) => {
+    streamToggle.checked = playbackMode === 'stream';
+    modal.querySelector('#playbackSection')?.classList.remove('hidden');
+  }).catch(() => {});
+  streamToggle.addEventListener('change', async () => {
+    const wanted = streamToggle.checked;
+    streamToggle.disabled = true;
+    try {
+      const { playbackMode } = await serverSettings({ playbackMode: wanted ? 'stream' : 'download' });
+      streamToggle.checked = playbackMode === 'stream';
+    } catch (err) {
+      streamToggle.checked = !wanted;
+      appState.notify(err.message, 'error');
+    } finally {
+      streamToggle.disabled = false;
+    }
+  });
 
   // Version is served by a small public endpoint (reads manifest.json), so it
   // never needs to be hand-kept in sync with GitHub release tags here.

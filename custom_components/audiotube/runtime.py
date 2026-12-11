@@ -105,17 +105,7 @@ class YtDlpRuntime:
         """Run yt-dlp and return its output."""
         await self.async_ensure()
         proc = await asyncio.create_subprocess_exec(
-            sys.executable,
-            str(self._ytdlp),
-            "--cache-dir",
-            str(self._dir / "cache"),
-            # Fetches YouTube's challenge solver when the yt-dlp-ejs package is missing.
-            "--remote-components",
-            "ejs:github",
-            "--no-js-runtimes",
-            "--js-runtimes",
-            f"quickjs:{self._qjs}",
-            *args,
+            *self._command(*args),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -132,6 +122,30 @@ class YtDlpRuntime:
                 f"yt-dlp exit {proc.returncode}: {errors[-1] if errors else 'no output'}"
             )
         return stdout.decode(errors="replace")
+
+    async def async_start(self, *args: str, stdout: int) -> asyncio.subprocess.Process:
+        """Start yt-dlp writing to `stdout`, e.g. one end of a pipe."""
+        await self.async_ensure()
+        return await asyncio.create_subprocess_exec(
+            *self._command(*args),
+            stdout=stdout,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+    def _command(self, *args: str) -> list[str]:
+        return [
+            sys.executable,
+            str(self._ytdlp),
+            "--cache-dir",
+            str(self._dir / "cache"),
+            # Fetches YouTube's challenge solver when the yt-dlp-ejs package is missing.
+            "--remote-components",
+            "ejs:github",
+            "--no-js-runtimes",
+            "--js-runtimes",
+            f"quickjs:{self._qjs}",
+            *args,
+        ]
 
     def _installed(self) -> bool:
         return self._ytdlp.is_file() and self._qjs.is_file()

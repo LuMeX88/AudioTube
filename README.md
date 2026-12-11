@@ -12,7 +12,7 @@ instance, streaming straight to your `media_player` entities (Sonos and more).
 
 [![HACS Custom Repository](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?logo=home-assistant&logoColor=white)](https://hacs.xyz/)
 &nbsp;
-![Version](https://img.shields.io/badge/version-0.6.1-success.svg)
+![Version](https://img.shields.io/badge/version-0.7.0-success.svg)
 &nbsp;
 ![Local & private](https://img.shields.io/badge/100%25-local%20%26%20private-success.svg)
 
@@ -123,6 +123,18 @@ Assistant is already reachable on — no separate proxy host or port to open up.
 
 Tracks in your **queue are prefetched** in the background as soon as they're
 queued, so playback starts without waiting on a download.
+
+### Download or stream
+
+In **Settings → Playback**, a switch chooses how tracks reach your speakers
+(for all users):
+
+| Mode | How it works | Good for |
+|---|---|---|
+| **Download** (default) | The whole track is downloaded and converted to MP3 first, then played from Home Assistant. | Seeking, replays that start instantly, the Media browser, waveforms. |
+| **Stream** | AudioTube only looks up the audio on YouTube (a few seconds), then Home Assistant converts it to MP3 on the fly while the speaker plays. Nothing is stored. | Fast starts, slow systems such as a Raspberry Pi. Seeking is not possible. |
+
+Tracks that were already downloaded keep playing from storage in both modes.
 
 Cached audio files (and their analyzed waveform data) are automatically deleted
 after **21 days** — except tracks that are saved in a **playlist**, which are
