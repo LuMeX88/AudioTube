@@ -4,14 +4,9 @@
  * websocket API using the existing frontend session.
  */
 import { defaultPlaybackState } from '../src/core/models.js?v=20260925-1';
-import { getAccessToken } from './haAuth.js?v=20260923-1';
-
-const WS_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/websocket`;
+import { getConnection } from './haAuth.js?v=20261220-1';
 
 export class HAPlaybackAdapter {
-  #socket;
-  #nextId = 1;
-  #pending = new Map();
   #selectedSpeakerId = null;
   #targetIds = []; // entity ids actually addressed by service calls — [selectedSpeakerId], or all group members
   #stateCallbacks = new Set();
@@ -23,7 +18,7 @@ export class HAPlaybackAdapter {
   #seekGuardUntil = 0;
   #volumeTarget = null;
   #volumeGuardUntil = 0;
-  #authRetried = false;
+  #polling = false;
   #manualPause = false;
   // While true (a few seconds after we ourselves told the speaker to switch
   // tracks), transient 'idle'/'paused' readings are NOT treated as "track
@@ -47,84 +42,19 @@ export class HAPlaybackAdapter {
     this.#streamUrlResolver = streamUrlResolver;
   }
 
-  async #connect() {
-    if (this.#socket?.readyState === WebSocket.OPEN) return;
-
-    let accessToken = await getAccessToken();
-    if (!accessToken) {
-      window.top.location.href = '/';
-      throw new Error('Home Assistant-Anmeldung abgelaufen.');
-    }
-
-    await new Promise((resolve, reject) => {
-      const socket = new WebSocket(WS_URL);
-      const timeout = setTimeout(() => {
-        socket.close();
-        reject(new Error('Home Assistant-WebSocket antwortet nicht. Bitte Home Assistant neu laden.'));
-      }, 8000);
-      const fail = error => {
-        clearTimeout(timeout);
-        socket.close();
-        reject(error);
-      };
-      socket.onopen = () => {
-        socket.send(JSON.stringify({ type: 'auth', access_token: accessToken }));
-      };
-      socket.onmessage = async event => {
-        const message = JSON.parse(event.data);
-        if (message.type === 'auth_ok') {
-          clearTimeout(timeout);
-          this.#authRetried = false;
-          this.#socket = socket;
-          this.#startPolling();
-          resolve();
-          return;
-        }
-        if (message.type === 'auth_invalid') {
-          // The token can be stale for a moment after a refresh; retry once with a
-          // forced refresh before giving up and bouncing to the login screen.
-          if (!this.#authRetried) {
-            this.#authRetried = true;
-            try {
-              accessToken = await getAccessToken({ force: true });
-              socket.send(JSON.stringify({ type: 'auth', access_token: accessToken }));
-              return;
-            } catch (refreshError) {
-              fail(refreshError);
-              return;
-            }
-          }
-          fail(new Error('Home Assistant-Anmeldung ist abgelaufen. Bitte Home Assistant neu laden.'));
-          window.top.location.href = '/';
-          return;
-        }
-        if (message.id && this.#pending.has(message.id)) {
-          const pending = this.#pending.get(message.id);
-          this.#pending.delete(message.id);
-          if (message.success) pending.resolve(message.result);
-          else pending.reject(new Error(message.error?.message || 'Home Assistant request failed.'));
-        }
-      };
-      socket.onerror = () => fail(new Error('Home Assistant-WebSocket konnte nicht verbunden werden.'));
-      socket.onclose = () => {
-        this.#socket = null;
-        for (const pending of this.#pending.values()) pending.reject(new Error('Home Assistant WebSocket geschlossen.'));
-        this.#pending.clear();
-      };
-    });
+  // HA's own websocket is already authenticated, so these never count as login attempts.
+  async #ws(message) {
+    const conn = await getConnection();
+    if (!conn.connected) throw new Error('Home Assistant ist nicht verbunden.');
+    return conn.sendMessagePromise(message);
   }
 
-  async #call(type, payload = {}) {
-    await this.#connect();
-    const id = this.#nextId++;
-    return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
-      this.#socket.send(JSON.stringify({ id, type, ...payload }));
-    });
+  #callServiceWs(domain, service, serviceData) {
+    return this.#ws({ type: 'call_service', domain, service, service_data: serviceData });
   }
 
   async getSpeakers() {
-    const states = await this.#apiRequest('/api/states');
+    const states = await this.#ws({ type: 'get_states' });
     const PLAY_MEDIA = 4; // MediaPlayerEntityFeature.PLAY_MEDIA
     return states
       .filter(state => state.entity_id.startsWith('media_player.'))
@@ -179,14 +109,11 @@ export class HAPlaybackAdapter {
     this.#playStartedAt = null;
     this.#patchState({ status: 'loading', currentTrack: track });
     const streamUrl = await this.#streamUrlResolver(track.id);
-    await this.#apiRequest('/api/services/audiotube/play_media', {
-      method: 'POST',
-      body: JSON.stringify({
-        entity_id: this.#targetIds,
-        media_url: streamUrl,
-        title: track.title,
-        artist: track.artist,
-      }),
+    await this.#callServiceWs('audiotube', 'play_media', {
+      entity_id: this.#targetIds,
+      media_url: streamUrl,
+      title: track.title,
+      artist: track.artist,
     });
     this.#playStartedAt = Date.now();
     this.#patchState({ status: 'playing' });
@@ -246,43 +173,12 @@ export class HAPlaybackAdapter {
 
   async #callService(service, serviceData = {}) {
     if (!this.#targetIds.length) return;
-    await this.#apiRequest(`/api/services/media_player/${service}`, {
-      method: 'POST',
-      body: JSON.stringify({ entity_id: this.#targetIds, ...serviceData }),
-    });
-  }
-
-  async #apiRequest(path, options = {}, retried = false) {
-    const accessToken = await getAccessToken();
-    if (!accessToken) {
-      window.top.location.href = '/';
-      throw new Error('Home Assistant-Anmeldung abgelaufen.');
-    }
-    const response = await fetch(path, {
-      ...options,
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-        ...(options.headers || {}),
-      },
-    });
-    if (response.status === 401) {
-      // The token can be stale for a moment after a refresh; force a fresh one and retry once.
-      if (!retried) {
-        await getAccessToken({ force: true });
-        return this.#apiRequest(path, options, true);
-      }
-      window.top.location.href = '/';
-      throw new Error('Home Assistant-Anmeldung abgelaufen.');
-    }
-    if (!response.ok) throw new Error(`Home Assistant API Fehler: HTTP ${response.status}`);
-    return response.status === 204 ? null : response.json();
+    await this.#callServiceWs('media_player', service, { entity_id: this.#targetIds, ...serviceData });
   }
 
   onStateChange(callback) { this.#stateCallbacks.add(callback); callback({ ...this.#state }); }
   destroy() {
     clearInterval(this.#pollTimer);
-    this.#socket?.close();
     this.#stateCallbacks.clear();
   }
 
@@ -297,9 +193,10 @@ export class HAPlaybackAdapter {
     // duration/volume/status) — Sonos-style true multi-speaker sync isn't attempted,
     // each member just independently receives the same play/pause/volume commands.
     const primaryId = this.#targetIds[0];
-    if (!primaryId) return;
+    if (!primaryId || this.#polling) return;
+    this.#polling = true;
     try {
-      const states = await this.#apiRequest('/api/states');
+      const states = await this.#ws({ type: 'get_states' });
       const remote = states.find(state => state.entity_id === primaryId);
       if (!remote) return;
 
@@ -389,6 +286,8 @@ export class HAPlaybackAdapter {
       this.#lastRemoteStatus = remoteStatus;
     } catch (error) {
       console.warn('[HAPlaybackAdapter] State polling failed:', error.message);
+    } finally {
+      this.#polling = false;
     }
   }
 

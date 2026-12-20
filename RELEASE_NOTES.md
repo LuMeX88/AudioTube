@@ -1,5 +1,13 @@
 # Release Notes
 
+## 0.7.1 - 2026-12-20
+
+- Fixed Home Assistant banning the IP address (`ip_bans.yaml`) when the Companion App returns from the background with an expired login: AudioTube now waits for Home Assistant's own connection, sends only one request until a login is confirmed, and never reuses a rejected login. If the login stays invalid, AudioTube pauses its requests for 60 seconds instead of retrying.
+- Speaker status and playback commands now use Home Assistant's existing connection instead of polling `/api/states` every second.
+- Background refreshes pause while AudioTube is not visible.
+- Faster start in **Stream** mode: ffmpeg reads the audio directly instead of starting yt-dlp a second time. If that fails, the previous method is used.
+- Stream mode no longer keeps asking for a waveform that can't exist.
+
 ## 0.7.0 - 2026-12-11
 
 - New **Stream** mode, switched on in **Settings → Playback**: instead of downloading a whole track first, AudioTube only looks up the audio on YouTube and Home Assistant converts it to MP3 while the speaker plays. Playback starts within seconds, and nothing is stored. Seeking is not possible in this mode.

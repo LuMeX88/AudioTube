@@ -201,12 +201,87 @@ async def async_stream_audio(
     hass: HomeAssistant, video_id: str, write: Callable[[bytes], Awaitable[None]]
 ) -> None:
     """Stream a video's audio as MP3 while yt-dlp fetches it, without a cache file."""
+    started = time.monotonic()
     for attempt in range(2):
         info = await async_prepare_stream(hass, video_id, refresh=attempt > 0)
+        _LOGGER.debug("Stream %s resolved after %.1fs", video_id, time.monotonic() - started)
+        # ffmpeg reading the resolved URL itself skips a second yt-dlp start-up.
+        source = await hass.async_add_executor_job(_direct_source, info)
+        if source and await _async_direct_mp3(*source, write):
+            return
         if await _async_pipe_mp3(hass, info, write):
             return
         _LOGGER.debug("Stream for %s produced no audio, resolving again", video_id)
     raise FileNotFoundError(f"Audio stream for {video_id} could not be opened")
+
+
+_FFMPEG_MP3_OUT = (
+    "-vn",
+    # MP3 has the broadest Sonos S1 compatibility.
+    "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1",
+)
+
+
+def _direct_source(info: Path) -> tuple[str, dict[str, str]] | None:
+    """Return the audio URL and headers yt-dlp resolved, if ffmpeg can read it directly."""
+    try:
+        data = json.loads(info.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    url = data.get("url")
+    if (
+        not isinstance(url, str)
+        or not url.startswith("https://")
+        or data.get("protocol") not in (None, "http", "https")
+    ):
+        return None
+    headers = {
+        str(key): str(value)
+        for key, value in (data.get("http_headers") or {}).items()
+        if not any(c in f"{key}{value}" for c in "\r\n")
+    }
+    return url, headers
+
+
+async def _async_forward(
+    ffmpeg: asyncio.subprocess.Process, write: Callable[[bytes], Awaitable[None]]
+) -> bool:
+    """Pass ffmpeg's MP3 output on; False if nothing came out."""
+    sent = False
+    try:
+        while chunk := await ffmpeg.stdout.read(STREAM_CHUNK):
+            await write(chunk)
+            sent = True
+    finally:
+        if ffmpeg.returncode is None:
+            ffmpeg.kill()
+        await ffmpeg.wait()
+    return sent
+
+
+async def _async_direct_mp3(
+    url: str, headers: dict[str, str], write: Callable[[bytes], Awaitable[None]]
+) -> bool:
+    """Let ffmpeg fetch the resolved audio URL itself and convert it to MP3."""
+    header_args = (
+        ("-headers", "".join(f"{key}: {value}\r\n" for key, value in headers.items()))
+        if headers
+        else ()
+    )
+    ffmpeg = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-v", "error",
+        "-protocol_whitelist", "https,tls,tcp",
+        "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+        *header_args,
+        "-i", url, *_FFMPEG_MP3_OUT,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    sent = await _async_forward(ffmpeg, write)
+    if not sent:
+        _LOGGER.debug("Direct stream produced no audio (ffmpeg exit %s)", ffmpeg.returncode)
+    return sent
 
 
 async def _async_pipe_mp3(
@@ -222,9 +297,7 @@ async def _async_pipe_mp3(
             stdout=write_fd,
         )
         ffmpeg = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-v", "error", "-i", "pipe:0", "-vn",
-            # MP3 has the broadest Sonos S1 compatibility.
-            "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1",
+            "ffmpeg", "-v", "error", "-i", "pipe:0", *_FFMPEG_MP3_OUT,
             stdin=read_fd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -235,16 +308,11 @@ async def _async_pipe_mp3(
 
     sent = False
     try:
-        while chunk := await ffmpeg.stdout.read(STREAM_CHUNK):
-            await write(chunk)
-            sent = True
+        sent = await _async_forward(ffmpeg, write)
     finally:
-        for proc in (ffmpeg, ytdlp):
-            if proc and proc.returncode is None:
-                proc.kill()
-        if ffmpeg:
-            await ffmpeg.wait()
         if ytdlp:
+            if ytdlp.returncode is None:
+                ytdlp.kill()
             _, stderr = await ytdlp.communicate()
             if not sent and stderr:
                 _LOGGER.warning("AudioTube stream: %s", stderr.decode(errors="replace").strip()[-300:])

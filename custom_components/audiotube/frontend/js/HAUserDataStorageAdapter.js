@@ -15,7 +15,7 @@
  *
  * @module js/HAUserDataStorageAdapter
  */
-import { getAccessToken, getConnection } from './haAuth.js?v=20260923-1';
+import { getConnection, haFetch } from './haAuth.js?v=20261220-1';
 import { LocalStorageAdapter } from '../src/adapters/local/LocalStorageAdapter.js?v=20260924-1';
 
 const KEY_FAVORITES = 'audiotube_favorites';
@@ -43,11 +43,9 @@ async function setUserData(key, value) {
 }
 
 async function apiJson(path, options = {}) {
-  const accessToken = await getAccessToken();
-  const response = await fetch(path, {
+  const response = await haFetch(path, {
     ...options,
     headers: {
-      Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
       ...(options.headers || {}),
     },
@@ -55,6 +53,20 @@ async function apiJson(path, options = {}) {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
   return body;
+}
+
+/** Wraps a poll so it skips ticks while the panel is hidden or the last poll is still running. */
+function pollTick(fn) {
+  let running = false;
+  return async () => {
+    if (running || document.hidden) return;
+    running = true;
+    try {
+      await fn();
+    } finally {
+      running = false;
+    }
+  };
 }
 
 /**
@@ -168,14 +180,14 @@ export class HAUserDataStorageAdapter {
       privatePlaylists = value;
       emit();
     });
-    const refreshShared = async () => {
+    const refreshShared = pollTick(async () => {
       try {
         ({ playlists: sharedPlaylists = [] } = await apiJson('/api/audiotube/shared-playlists'));
         emit();
       } catch (err) {
         console.warn('[HAUserDataStorageAdapter] Shared playlist refresh failed:', err.message);
       }
-    };
+    });
     await refreshShared();
     const timer = setInterval(refreshShared, 2000);
     return () => { unsubscribePrivate(); clearInterval(timer); };
@@ -186,7 +198,7 @@ export class HAUserDataStorageAdapter {
 
   subscribeQueue(callback) {
     let revision = -1;
-    const refresh = async () => {
+    const refresh = pollTick(async () => {
       try {
         const state = await apiJson('/api/audiotube/shared-state');
         this.#lastSharedState = state;
@@ -197,7 +209,7 @@ export class HAUserDataStorageAdapter {
       } catch (err) {
         console.warn('[HAUserDataStorageAdapter] Shared queue refresh failed:', err.message);
       }
-    };
+    });
     refresh();
     const timer = setInterval(refresh, 1000);
     return () => clearInterval(timer);

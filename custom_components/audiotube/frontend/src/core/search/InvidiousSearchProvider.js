@@ -5,7 +5,7 @@
  * @module core/search/InvidiousSearchProvider
  */
 import { log } from '../log.js';
-import { getAccessToken } from '../../../js/haAuth.js?v=20260923-1';
+import { haFetch } from '../../../js/haAuth.js?v=20261220-1';
 
 const DEFAULT_TIMEOUT_MS = 90000; // first search after install waits for yt-dlp to download
 const PREPARE_TIMEOUT_MS = 180000;
@@ -74,11 +74,12 @@ export class InvidiousSearchProvider {
    * @returns {Promise<number[]|null>}
    */
   async getWaveform(videoId) {
-    const { peaks } = await this.#fetchJson(
+    const { peaks, pending } = await this.#fetchJson(
       `/api/audiotube/waveform/${encodeURIComponent(videoId)}`,
       DEFAULT_TIMEOUT_MS,
     );
-    return peaks ?? null;
+    // Empty (not null) when no file will ever exist, e.g. in stream mode, so callers stop retrying.
+    return peaks ?? (pending ? null : []);
   }
 
   /**
@@ -89,7 +90,7 @@ export class InvidiousSearchProvider {
    */
   async prefetch(videoIds) {
     if (!videoIds.length) return;
-    await this.#fetchJson('/api/audiotube/prefetch', DEFAULT_TIMEOUT_MS, false, {
+    await this.#fetchJson('/api/audiotube/prefetch', DEFAULT_TIMEOUT_MS, {
       method: 'POST',
       body: JSON.stringify({ video_ids: videoIds }),
     });
@@ -101,7 +102,7 @@ export class InvidiousSearchProvider {
    * @param {string[]} videoIds
    */
   async setPinnedTracks(videoIds) {
-    await this.#fetchJson('/api/audiotube/pinned', DEFAULT_TIMEOUT_MS, false, {
+    await this.#fetchJson('/api/audiotube/pinned', DEFAULT_TIMEOUT_MS, {
       method: 'POST',
       body: JSON.stringify({ video_ids: videoIds }),
     });
@@ -109,17 +110,16 @@ export class InvidiousSearchProvider {
 
   // ─── Private helpers ──────────────────────────────────────────────────────
 
-  async #fetchJson(url, timeoutMs = DEFAULT_TIMEOUT_MS, retried = false, options = {}) {
-    const accessToken = await getAccessToken();
-    log.debug('request', { url, hasToken: Boolean(accessToken) });
-    const headers = accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
+  async #fetchJson(url, timeoutMs = DEFAULT_TIMEOUT_MS, options = {}) {
+    log.debug('request', { url });
+    const headers = {};
     if (options.body) headers['Content-Type'] = 'application/json';
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;
     try {
-      res = await fetch(url, { ...options, headers, signal: controller.signal });
+      res = await haFetch(url, { ...options, headers, signal: controller.signal });
     } catch (err) {
       log.error('fetch threw before a response was received', { url, error: err.message });
       throw err;
@@ -127,15 +127,6 @@ export class InvidiousSearchProvider {
       clearTimeout(timer);
     }
     log.debug('response', { url, status: res.status });
-    if (res.status === 401) {
-      // The token can be stale for a moment after a refresh; force a fresh one and retry once.
-      if (!retried) {
-        await getAccessToken({ force: true });
-        return this.#fetchJson(url, timeoutMs, true, options);
-      }
-      log.error('unauthorized', { url, hasToken: Boolean(accessToken) });
-      throw new Error('Home Assistant-Anmeldung abgelaufen. Bitte Home Assistant neu laden.');
-    }
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       log.error('request failed', { url, status: res.status, body: err });

@@ -278,6 +278,8 @@ class AudioTubeWaveformView(HomeAssistantView):
         directory = cache_dir(hass)
         audio_path = await async_get_cached_audio_file(hass, directory, video_id)
         if not audio_path:
+            if hass.data["audiotube"]["coordinator"].playback_mode == "stream":
+                return self.json({"peaks": None, "pending": False})
             return self.json({"peaks": None, "pending": True}, status_code=202)
 
         try:

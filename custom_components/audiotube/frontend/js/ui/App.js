@@ -12,7 +12,7 @@ import { renderFavorites} from './FavoritesView.js?v=20260924-1';
 import { renderPlaylists} from './PlaylistsView.js?v=20260925-1';
 import { renderPlayerBar} from './PlayerBar.js?v=20260924-7';
 import { renderNotification } from './Notification.js';
-import { getAccessToken } from '../haAuth.js?v=20260923-1';
+import { haFetch } from '../haAuth.js?v=20261220-1';
 
 // Kept here instead of de.js/en.js so only App.js needs a new ?v= version.
 const PLAYBACK_TEXT = {
@@ -34,13 +34,9 @@ const PLAYBACK_TEXT = {
 const pt = key => (PLAYBACK_TEXT[getLocale()] || PLAYBACK_TEXT.en)[key];
 
 async function serverSettings(changes) {
-  const token = await getAccessToken();
-  const res = await fetch('/api/audiotube/settings', {
+  const res = await haFetch('/api/audiotube/settings', {
     method: changes ? 'POST' : 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(changes ? { 'Content-Type': 'application/json' } : {}),
-    },
+    headers: changes ? { 'Content-Type': 'application/json' } : {},
     body: changes ? JSON.stringify(changes) : undefined,
   });
   const data = await res.json().catch(() => ({}));
